@@ -603,8 +603,13 @@ async def test_mcp_build_returns_structured_command_result(mcp_app, tmp_path):
         "brainpack.cli.get_collection",
         return_value=object(),
     ), patch(
-        "brainpack.cli.fetch_article",
-        return_value=("Some article text for chunking.", "Example Article"),
+        "brainpack.cli.resolve_article_ingestion",
+        return_value={
+            "mode": "article",
+            "text": "Some article text for chunking.",
+            "title": "Example Article",
+            "metadata_url": "https://example.com/article",
+        },
     ), patch(
         "brainpack.cli.embed_and_store",
         return_value=3,
