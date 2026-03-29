@@ -873,6 +873,8 @@ def _render_next_step(command: str, reason: str, *, err: bool = False) -> None:
 
 def _render_query_output(result: dict) -> None:
     """Print the LLM answer followed by visible sources."""
+    if result.get("coverage_warning"):
+        typer.echo(f"Warning: {result['coverage_warning']}\n")
     typer.echo(result["answer"])
     if not result["sources"]:
         return

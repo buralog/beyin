@@ -205,6 +205,37 @@ def _mark_pack_partially_ready(
     )
 
 
+def _mark_pack_incrementally_ready(
+    pack_dir: Path,
+    *,
+    urls: list[str] | None = None,
+):
+    """Persist an all-sources-indexed state produced via repeated --source builds."""
+    from brainpack.pack_state import save_state
+
+    ready_urls = urls or [
+        "https://example.com/article-1",
+        "https://example.com/article-2",
+    ]
+    processed = {
+        url: {
+            "status": "done",
+            "url": url,
+            "title": f"Ready source {index}",
+        }
+        for index, url in enumerate(ready_urls, start=1)
+    }
+    save_state(
+        pack_dir,
+        {
+            "embedding_model": "all-MiniLM-L6-v2",
+            "processed": processed,
+            "audio_steps": {},
+            "last_build_result": "partial-selection",
+        },
+    )
+
+
 def test_help_frames_agent_and_local_modes():
     """brainpack --help should frame the product around agent and local-model use."""
     from brainpack.cli import app
@@ -1866,7 +1897,6 @@ def test_query_unbuilt_pack_redirects_to_build(tmp_pack_root):
     ("command", "status_setup", "expected_command"),
     [
         ("query", "needs-build", "brainpack build test-pack"),
-        ("query", "partially-ready", "brainpack build test-pack"),
         ("query", "error", "brainpack build test-pack"),
     ],
 )
@@ -1914,6 +1944,40 @@ def test_retrieval_preconditions_share_onboarding_guidance(
     mock_load_model.assert_not_called()
     mock_get_collection.assert_not_called()
     mock_run_query.assert_not_called()
+
+
+def test_query_allows_partially_ready_pack_with_warning(tmp_pack_root):
+    """query should proceed for partially-ready packs but surface an incomplete-coverage warning."""
+    from brainpack.cli import app
+
+    packs_root, pack_dir = tmp_pack_root
+    runner = CliRunner()
+    (pack_dir / "pack.yaml").write_text(
+        "name: test-pack\n"
+        "description: demo\n"
+        "llm: ollama\n"
+        "sources:\n"
+        "  - https://example.com/article-1\n"
+        "  - https://example.com/article-2\n"
+        "embedding_model: all-MiniLM-L6-v2\n"
+    )
+    _mark_pack_partially_ready(pack_dir)
+
+    mock_result = {
+        "answer": "Partial answer.",
+        "sources": [{"url": "https://example.com/article-1", "title": "Ready source"}],
+    }
+
+    with patch("brainpack.cli._PACKS_DIR", packs_root), \
+         patch("brainpack.cli._query_provider_error", return_value=None), \
+         patch("brainpack.cli.load_model", return_value=MagicMock()), \
+         patch("brainpack.cli.get_collection", return_value=MagicMock()), \
+         patch("brainpack.cli.run_query", return_value=mock_result):
+        result = runner.invoke(app, ["query", "test-pack", "Can I ask now?"])
+
+    assert result.exit_code == 0, result.output
+    assert "Warning: Pack 'test-pack' is only partially built" in result.output
+    assert "Partial answer." in result.output
 
 
 def test_build_persists_structured_transcripts_with_timestamps(tmp_path):
@@ -2774,6 +2838,7 @@ def test_list_shows_compact_inventory_with_counts_and_ordering(tmp_path):
         ("new-pack", "new", {"OPENAI_API_KEY": "sk-test"}, "needs-build", "brainpack build new-pack"),
         ("stale-pack", "needs-build", {"OPENAI_API_KEY": "sk-test"}, "needs-build", "brainpack build stale-pack"),
         ("partially-ready-pack", "partially-ready", {"OPENAI_API_KEY": "sk-test"}, "partially-ready", "brainpack build partially-ready-pack"),
+        ("incremental-ready-pack", "incremental-ready", {"OPENAI_API_KEY": "sk-test"}, "ready", "brainpack mcp-server"),
         ("error-pack", "error", {"OPENAI_API_KEY": "sk-test"}, "error", "brainpack build error-pack"),
         ("partial-pack", "partial", {"OPENAI_API_KEY": "sk-test"}, "partially-ready", "brainpack build partial-pack"),
     ],
@@ -2813,6 +2878,11 @@ def test_status_uses_onboarding_guidance_across_lifecycle_states(
         _mark_pack_needs_build(pack_dir)
     elif state_setup == "partially-ready":
         _mark_pack_partially_ready(pack_dir)
+    elif state_setup == "incremental-ready":
+        _mark_pack_incrementally_ready(pack_dir, urls=[
+            "https://example.com/article-1",
+            "https://example.com/article-2",
+        ])
     elif state_setup == "error":
         _mark_pack_failed(pack_dir)
     elif state_setup == "partial":
