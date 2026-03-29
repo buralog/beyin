@@ -360,7 +360,7 @@ def expand_playlist_sources(url: str) -> list[dict] | None:
             return None
         result = []
         for ep in episodes:
-            if ep.get("mode") == "article" or ep.get("transcript_text"):
+            if ep.get("mode") == "article":
                 result.append({"url": ep.get("entry_url") or ep["url"], "title": ep["title"]})
             else:
                 result.append({"url": ep["url"], "title": ep["title"]})
